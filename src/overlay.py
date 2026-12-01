@@ -408,11 +408,17 @@ CORNERS = ("tl", "tr", "br", "bl")  # ordem do toque em ✥ (sentido horário)
 CORNER_FILE = os.path.join(CACHE_DIR, "overlay-corner.json")
 
 
+# Sites que não estão no catálogo de apps (a chave "overlay" de lá). O ☰ do
+# Autodraw fica no canto superior esquerdo; a pílula começa no direito.
+CANTOS_DE_SITE = {"autodraw": "tr"}
+
+
 def canto_padrao(tile_id):
     """Canto inicial do app no catálogo do Windows (ex.: Tux Paint no direito, para não
     cobrir as ferramentas). App maximizado vai para o superior direito: no esquerdo a
     pílula cobre a barra de menus (Come-Come, Scratch); no direito cobre só os botões
-    da janela, e a pílula já fecha o app. Senão, o superior esquerdo."""
+    da janela, e a pílula já fecha o app. Um site com canto próprio (CANTOS_DE_SITE)
+    usa esse. Senão, o superior esquerdo."""
     try:
         import catalogo_windows
 
@@ -423,7 +429,8 @@ def canto_padrao(tile_id):
             return "tr"
     except Exception:  # noqa: BLE001
         pass
-    return "tl"
+    canto = CANTOS_DE_SITE.get(tile_id or "")
+    return canto if canto in CORNERS else "tl"
 
 
 def maximizar_no_inicio(tile_id):

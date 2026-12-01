@@ -208,6 +208,7 @@ class CantoPadraoTests(unittest.TestCase):
         self.assertEqual(overlay.canto_padrao("kapman"), "tr")      # maximizado
         self.assertEqual(overlay.canto_padrao("puzzles-quinze"), "tr")  # janela pequena em 26,26
         self.assertEqual(overlay.canto_padrao("nao-existe"), "tl")
+        self.assertEqual(overlay.canto_padrao("autodraw"), "tr")  # o ☰ fica à esquerda
         self.assertFalse(overlay.maximizar_no_inicio("puzzles-quinze"))
 
 
