@@ -330,6 +330,34 @@ class DnsFamiliaTest(unittest.TestCase):
         self.assertIn("Register-ScheduledTask", vistos)
         self.assertIn("Get-NetIPAddress", vistos)
 
+    def test_uac_esconde_a_janela_do_powershell(self):
+        import politicas_edge
+
+        with mock.patch.object(politicas_edge.os, "name", "nt"), \
+             mock.patch.object(politicas_edge.tempfile, "mkdtemp", return_value=r"C:\temp\beni"), \
+             mock.patch("builtins.open", mock.mock_open()), \
+             mock.patch.object(politicas_edge.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(politicas_edge.rodar_como_admin(["Write-Output 1"]))
+        argv = run.call_args[0][0]
+        self.assertEqual(
+            argv[:6],
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command"],
+        )
+        pedido = argv[-1]
+        self.assertIn("-Verb RunAs", pedido)
+        self.assertIn("-WindowStyle Hidden", pedido)
+        self.assertIn(
+            "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass",
+            pedido,
+        )
+        self.assertEqual(run.call_args.kwargs.get("creationflags"), 0x08000000)
+        instalar = (Path(__file__).resolve().parent.parent / "src" / "instalar_apps.py").read_text()
+        self.assertIn(
+            "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass",
+            instalar,
+        )
+
 
 # Parâmetros reais do Windows PowerShell 5.1 (DnsClient, NetTCPIP, NetAdapter,
 # ScheduledTasks, CimCmdlets). O que não está aqui não pode aparecer no script.

@@ -439,17 +439,27 @@ def faltam(sem_filtro=ESCOLA_GAMES_SEM_FILTRO, winreg=None):
 # ------------------------------------------------------------------- linha de comando
 
 def rodar_como_admin(linhas):
-    """Roda as linhas num PowerShell com UAC e espera. Devolve True se terminou."""
+    """Roda as linhas num PowerShell com UAC e espera. Devolve True se terminou.
+
+    A janela azul do PowerShell fica escondida. O -WindowStyle do Start-Process
+    não vale com -Verb RunAs (o Windows ignora): o Hidden vai nos argumentos
+    do processo elevado. O pedido de senha do UAC continua aparecendo.
+    """
     pasta = tempfile.mkdtemp(prefix="benikids-edge-")
     script = os.path.join(pasta, "politicas-edge.ps1")
     with open(script, "w", encoding="utf-8-sig") as f:
         f.write("$ErrorActionPreference = 'Stop'\r\n" + "\r\n".join(linhas) + "\r\n")
+    elevado = f'-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "{script}"'
     pedido = (
         "$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList "
-        + _ps(f'-NoProfile -ExecutionPolicy Bypass -File "{script}"')
+        + _ps(elevado)
         + "; exit $p.ExitCode"
     )
-    resultado = subprocess.run(["powershell.exe", "-NoProfile", "-Command", pedido], check=False)
+    argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", pedido]
+    kwargs = {"check": False}
+    if os.name == "nt":
+        kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+    resultado = subprocess.run(argv, **kwargs)
     return resultado.returncode == 0
 
 
