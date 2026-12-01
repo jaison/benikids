@@ -99,6 +99,19 @@ def _marca(marca):
     return secrets.token_hex(8)
 
 
+def nenhuma_rede_filtrada(resumo):
+    """True se o ligar não pôs o filtro em rede nenhuma (todas deram erro).
+
+    Sem placa ativa não conta: a tarefa aplica quando uma rede conectar.
+    """
+    texto = " ".join(str(resumo or "").split())
+    if texto.startswith("não ligou") or texto.startswith("nao ligou"):
+        return True
+    if not texto.startswith("ligado"):
+        return False
+    return "ipv4=erro" in texto and "ipv4=ok" not in texto
+
+
 def linha_de_log(ligado, resumo, ok):
     """Uma linha para o beni-windows.log. Sem IP e sem outra linha no meio."""
     acao = "ligado" if ligado else "desligado"
@@ -107,6 +120,15 @@ def linha_de_log(ligado, resumo, ok):
     texto = _RE_IP.sub("?", " ".join(str(resumo or "").split()))
     if len(texto) > 400:
         texto = texto[:400].rstrip()
+    if ligado and nenhuma_rede_filtrada(texto):
+        if texto.startswith("não ligou"):
+            return "dns-familia: " + texto
+        miolo = texto[len("ligado"):].strip() if texto.startswith("ligado") else texto
+        if not miolo:
+            miolo = "nenhuma rede"
+        if not (miolo.startswith("(") and miolo.endswith(")")):
+            miolo = f"({miolo})"
+        return f"dns-familia: não ligou {miolo}"
     if not texto.startswith(acao):
         return f"dns-familia: {acao}"
     return "dns-familia: " + texto
@@ -115,9 +137,15 @@ def linha_de_log(ligado, resumo, ok):
 def aviso_para_os_pais(ligado, resumo):
     """Texto da área dos pais quando alguma placa ficou em erro.
 
-    O PowerShell termina com código 0 mesmo assim: a senha foi aceita e o
-    registro mudou. O aviso é o que distingue "voltou" de "uma rede ficou".
+    O PowerShell termina com código 0 mesmo assim: a senha foi aceita. Se
+    nenhuma rede entrou no filtro, o registro volta a 0 e o aviso diz que
+    não ligou. Se entrou em algumas, o aviso é o da rede que ficou.
     """
+    if nenhuma_rede_filtrada(resumo):
+        return (
+            "O filtro não ligou. A internet ficou como estava. "
+            "Pode tentar de novo."
+        )
     if "=erro" not in (resumo or ""):
         return ""
     if ligado:
@@ -312,18 +340,24 @@ def _linhas_funcoes_comuns():
         "  if ($n -match 'Tailscale|Wintun|WireGuard') { return $true }",
         "  return $false",
         "}",
+        # A saída vai para uma variável, sem pipe. No Windows PowerShell 5.1,
+        # `| Out-Null` deixa o $LASTEXITCODE do comando anterior.
         "function Benikids-NetshEstatico($nome, $familia, $lista) {",
         "  $arr = @(Benikids-Lista $lista)",
         "  if ($arr.Count -eq 0) {",
-        "    & netsh interface $familia set dnsservers name=\"$nome\" source=static address=none validate=no | Out-Null",
-        "    return ($LASTEXITCODE -eq 0)",
+        "    $saida = & netsh interface $familia set dnsservers \"name=$nome\" source=static address=none validate=no 2>&1",
+        "    $codigo = $LASTEXITCODE",
+        "    return ($codigo -eq 0)",
         "  }",
         "  $primeiro = [string]$arr[0]",
-        "  & netsh interface $familia set dnsservers name=\"$nome\" source=static address=\"$primeiro\" validate=no | Out-Null",
-        "  if ($LASTEXITCODE -ne 0) { return $false }",
+        "  $saida = & netsh interface $familia set dnsservers \"name=$nome\" source=static \"address=$primeiro\" validate=no 2>&1",
+        "  $codigo = $LASTEXITCODE",
+        "  if ($codigo -ne 0) { return $false }",
         "  $n = 2",
         "  foreach ($extra in ($arr | Select-Object -Skip 1)) {",
-        "    & netsh interface $familia add dnsservers name=\"$nome\" address=\"$extra\" index=$n validate=no | Out-Null",
+        "    $saida = & netsh interface $familia add dnsservers \"name=$nome\" \"address=$extra\" index=$n validate=no 2>&1",
+        "    $codigo = $LASTEXITCODE",
+        "    if ($codigo -ne 0) { return $false }",
         "    $n++",
         "  }",
         "  return $true",
@@ -392,13 +426,17 @@ def _linhas_funcoes_aplicar():
         "      Select-Object -ExpandProperty ServerAddresses)",
         "  } catch { return @() }",
         "}",
-        # Set-DnsClientServerAddress às vezes recusa (placa já no estado, ou o
-        # cmdlet falha) e o DNS não muda. O netsh com validate=no é o plano B.
-        # Se o registro já está certo, não é erro.
-        "function Benikids-FixarIpv4($i, $nome, $guid, $esperados) {",
+        # Set-DnsClientServerAddress no Windows PowerShell 5.1 não tem
+        # -AddressFamily (só o Get tem). A lista mistura as famílias: cada
+        # endereço vai para a sua. Sem o IPv6 em $junto, o cmdlet apaga o DNS
+        # IPv6 da placa. O netsh com validate=no é o plano B, e só mexe no IPv4.
+        "function Benikids-FixarIpv4($i, $nome, $guid, $esperados, $junto) {",
         "  $script:BenikidsErro = ''",
+        "  $lista = New-Object System.Collections.Generic.List[string]",
+        "  foreach ($s in (Benikids-Lista $esperados)) { [void]$lista.Add([string]$s) }",
+        "  foreach ($s in (Benikids-Lista $junto)) { [void]$lista.Add([string]$s) }",
         "  try {",
-        "    Set-DnsClientServerAddress -InterfaceIndex $i -AddressFamily IPv4 -ServerAddresses $esperados -ErrorAction Stop",
+        "    Set-DnsClientServerAddress -InterfaceIndex $i -ServerAddresses ($lista.ToArray()) -ErrorAction Stop",
         "  } catch {",
         "    $script:BenikidsErro = Benikids-Motivo $_",
         "    Benikids-DnsLog ('placa ' + $nome + ' ipv4: ' + $script:BenikidsErro)",
@@ -460,6 +498,8 @@ def script_da_tarefa():
         "$partes = New-Object System.Collections.Generic.List[string]",
         "$mudou = $false",
         "$parou = $false",
+        "$algumOk = $false",
+        "$algumErro = $false",
         "foreach ($placa in $placas) {",
         "  if (-not (Benikids-Ligado)) { $parou = $true; break }",
         "  $nome = Benikids-Nome $placa",
@@ -478,6 +518,7 @@ def script_da_tarefa():
         "  if (-not $map.ContainsKey($guid) -and -not $ja4) {",
         "    if (-not $podeGuardar) {",
         "      $partes.Add($nome + ' ipv4=erro ipv6=sem-ipv6')",
+        "      $algumErro = $true",
         "      Benikids-DnsLog ('placa ' + $nome + ' ipv4 erro')",
         "      continue",
         "    }",
@@ -488,6 +529,7 @@ def script_da_tarefa():
         "      $linha = $nome + ' ipv4=erro ipv6=sem-ipv6'",
         "      if ($script:BenikidsErro) { $linha = $linha + ' (' + $script:BenikidsErro + ')' }",
         "      $partes.Add($linha)",
+        "      $algumErro = $true",
         "      Benikids-DnsLog ('placa ' + $nome + ' ipv4 erro: ' + $script:BenikidsErro)",
         "      continue",
         "    }",
@@ -495,31 +537,43 @@ def script_da_tarefa():
         "  if (-not (Benikids-Ligado)) { $parou = $true; break }",
         "  $r4 = 'ok'",
         "  $e4 = ''",
+        "  $r6 = 'sem-ipv6'",
+        "  $temIpv6 = Benikids-TemIpv6 $i $atual6",
+        "  $junto = $null",
+        "  $muda6 = $false",
+        "  if ($temIpv6) {",
+        "    $r6 = 'ok'",
+        "    if (Benikids-EhFamilia $atual6 $v6) { $junto = $atual6 }",
+        "    else { $junto = $v6; $muda6 = $true }",
+        "  }",
         "  if (-not $ja4) {",
+        "    if (-not (Benikids-Ligado)) { $parou = $true; break }",
         "    $mudou = $true",
-        "    $r4 = [string](Benikids-Ultimo (Benikids-FixarIpv4 $i $nome $guid $v4))",
+        "    $r4 = [string](Benikids-Ultimo (Benikids-FixarIpv4 $i $nome $guid $v4 $junto))",
         "    $e4 = [string]$script:BenikidsErro",
         "    if ($r4 -ne 'ok') { $r4 = 'erro' }",
         "  }",
-        "  $r6 = 'sem-ipv6'",
-        "  $temIpv6 = Benikids-TemIpv6 $i $atual6",
-        "  if ($temIpv6) {",
+        "  if ($muda6) {",
         "    if (-not (Benikids-Ligado)) { $parou = $true; break }",
-        "    $r6 = 'ok'",
-        "    if (-not (Benikids-EhFamilia $atual6 $v6)) {",
-        "      $mudou = $true",
+        "    $mudou = $true",
+        "    $agora6 = Benikids-DnsAtual $i 'IPv6'",
+        "    if (-not (Benikids-EhFamilia $agora6 $v6)) {",
         "      $ok6 = $false",
+        "      $ambos = New-Object System.Collections.Generic.List[string]",
+        "      foreach ($s in (Benikids-Lista $v4)) { [void]$ambos.Add([string]$s) }",
+        "      foreach ($s in (Benikids-Lista $v6)) { [void]$ambos.Add([string]$s) }",
         "      try {",
-        "        Set-DnsClientServerAddress -InterfaceIndex $i -AddressFamily IPv6 -ServerAddresses $v6 -ErrorAction Stop",
-        "        $ok6 = $true",
+        "        Set-DnsClientServerAddress -InterfaceIndex $i -ServerAddresses ($ambos.ToArray()) -ErrorAction Stop",
+        "        $o6 = Benikids-Origem $guid 6",
+        "        if (($o6.modo -eq 'manual') -and (Benikids-EhFamilia $o6.servidores $v6)) { $ok6 = $true }",
         "      } catch {",
         "        Benikids-DnsLog ('placa ' + $nome + ' ipv6 sem cleanbrowsing: ' + (Benikids-Motivo $_))",
         "      }",
         "      if (-not $ok6) {",
-        "        & netsh interface ipv6 set dnsservers name=\"$nome\" source=static address=\"$($v6[0])\" validate=no | Out-Null",
-        "        if ($LASTEXITCODE -eq 0) {",
-        "          & netsh interface ipv6 add dnsservers name=\"$nome\" address=\"$($v6[1])\" index=2 validate=no | Out-Null",
-        "          $ok6 = $true",
+        "        $net6 = (Benikids-Ultimo (Benikids-NetshEstatico $nome 'ipv6' $v6)) -eq $true",
+        "        if ($net6) {",
+        "          $o6 = Benikids-Origem $guid 6",
+        "          if (($o6.modo -eq 'manual') -and (Benikids-EhFamilia $o6.servidores $v6)) { $ok6 = $true }",
         "        }",
         "      }",
         # Sem o CleanBrowsing, esvaziar. Reset devolveria o DNS do roteador.
@@ -528,8 +582,9 @@ def script_da_tarefa():
         "        $tem6 = ((Benikids-Lista $atual6) -join ',')",
         "        if ($tem6 -ne '') {",
         "          $limpo = $false",
-        "          & netsh interface ipv6 set dnsservers name=\"$nome\" source=static address=none validate=no | Out-Null",
-        "          if ($LASTEXITCODE -eq 0) { $limpo = $true }",
+        "          $saida = & netsh interface ipv6 set dnsservers \"name=$nome\" source=static address=none validate=no 2>&1",
+        "          $codigo = $LASTEXITCODE",
+        "          if ($codigo -eq 0) { $limpo = $true }",
         "          if ($limpo) {",
         "            Benikids-DnsLog ('placa ' + $nome + ' ipv6 sem servidor (o do roteador nao vale)')",
         "            $r6 = 'sem-servidor'",
@@ -546,10 +601,27 @@ def script_da_tarefa():
         "  }",
         "  $p4 = $r4",
         "  if ($r4 -eq 'erro' -and $e4 -ne '') { $p4 = 'erro (' + $e4 + ')' }",
+        "  if ($r4 -eq 'ok') { $algumOk = $true }",
+        "  elseif ($r4 -eq 'erro') { $algumErro = $true }",
         "  $partes.Add($nome + ' ipv4=' + $p4 + ' ipv6=' + $r6)",
         "}",
         "$resumo = 'ligado nenhuma placa ativa'",
         "if ($partes.Count -gt 0) { $resumo = 'ligado ' + ($partes -join '; ') }",
+        # Nenhuma rede ficou com o filtro. O registro volta a 0 e a tarefa sai,
+        # senão a caixa continua marcada e a tarefa tenta de novo sozinha.
+        "if ($Marca -and -not $parou -and $algumErro -and -not $algumOk) {",
+        "  try {",
+        f"    New-ItemProperty -Path $Chave -Name {_ps(VALOR)} -Value 0 -PropertyType DWord -Force -ErrorAction Stop | Out-Null",
+        "  } catch { }",
+        f"  Unregister-ScheduledTask -TaskName {_ps(TAREFA)} -Confirm:$false -ErrorAction SilentlyContinue",
+        *[
+            f"  Remove-ItemProperty -Path {_ps(chave)} -Name 'DnsOverHttpsMode' -ErrorAction SilentlyContinue"
+            for chave in CHAVES_DOH
+        ],
+        "  $detalhe = ($partes -join '; ')",
+        "  if ($detalhe -eq '') { $detalhe = 'nenhuma rede' }",
+        "  $resumo = 'não ligou (' + $detalhe + ')'",
+        "}",
         "$resumo = $resumo -replace '[\\r\\n]', ' '",
         "if ($resumo.Length -gt 360) { $resumo = $resumo.Substring(0, 360) }",
         "try {",
@@ -597,7 +669,7 @@ def linhas_acl_do_script():
 
 def _argumento_da_tarefa():
     """O -File vai entre aspas: o caminho não pode partir no agendador."""
-    return '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + SCRIPT + '"'
+    return '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + SCRIPT + '"'
 
 
 def linhas_doh_navegador(ligado):
@@ -701,6 +773,33 @@ def _linhas_restaurar():
     Não mexe em placa que não está no JSON.
     """
     return [
+        # -ResetServerAddresses zera IPv4 e IPv6 juntos. Só quando as duas
+        # famílias voltam ao automático. Uma manual e outra automática fica
+        # no netsh, que mexe numa família só. O Set sem -AddressFamily, com as
+        # duas listas, é para quando as duas estavam manuais.
+        "function Benikids-PrepararRestore($i, $nome, $info4, $info6) {",
+        "  $m4 = ($info4 -and [string]$info4.modo -eq 'manual')",
+        "  $m6 = ($info6 -and [string]$info6.modo -eq 'manual')",
+        "  if ((-not $m4) -and (-not $m6)) {",
+        "    try {",
+        "      Set-DnsClientServerAddress -InterfaceIndex $i -ResetServerAddresses -ErrorAction Stop",
+        "    } catch {",
+        "      Benikids-DnsLog ('placa ' + $nome + ' reset: ' + (Benikids-Motivo $_))",
+        "    }",
+        "    return",
+        "  }",
+        "  if ($m4 -and $m6) {",
+        "    $lista = New-Object System.Collections.Generic.List[string]",
+        "    foreach ($s in (Benikids-Lista $info4.servidores)) { [void]$lista.Add([string]$s) }",
+        "    foreach ($s in (Benikids-Lista $info6.servidores)) { [void]$lista.Add([string]$s) }",
+        "    if ($lista.Count -eq 0) { return }",
+        "    try {",
+        "      Set-DnsClientServerAddress -InterfaceIndex $i -ServerAddresses ($lista.ToArray()) -ErrorAction Stop",
+        "    } catch {",
+        "      Benikids-DnsLog ('placa ' + $nome + ' restaurar: ' + (Benikids-Motivo $_))",
+        "    }",
+        "  }",
+        "}",
         "function Benikids-AplicarSalvo($ifIndex, $nome, $af, $info, $guid) {",
         # Já está no estado guardado: não chama o cmdlet. No Windows sem IPv6,
         # o reset do IPv6 falha e o desligar marcava erro mesmo com o IPv4 certo.
@@ -720,9 +819,11 @@ def _linhas_restaurar():
         "  }",
         "  try {",
         "    if (-not $manual) {",
-        "      Set-DnsClientServerAddress -InterfaceIndex $ifIndex -AddressFamily $af -ResetServerAddresses -ErrorAction Stop",
+        "      $saida = & netsh interface $net set dnsservers \"name=$nome\" source=dhcp 2>&1",
+        "      if ($LASTEXITCODE -ne 0) { throw 'netsh dhcp falhou' }",
         "    } else {",
-        "      Set-DnsClientServerAddress -InterfaceIndex $ifIndex -AddressFamily $af -ServerAddresses $lista -ErrorAction Stop",
+        "      $neto = Benikids-Ultimo (Benikids-NetshEstatico $nome $net $lista)",
+        "      if ($neto -ne $true) { throw 'netsh estatico falhou' }",
         "    }",
         "  } catch {",
         "    $script:BenikidsErro = Benikids-Motivo $_",
@@ -737,8 +838,9 @@ def _linhas_restaurar():
         "  }",
         "  $netOk = $false",
         "  if (-not $manual) {",
-        "    & netsh interface $net set dnsservers name=\"$nome\" source=dhcp | Out-Null",
-        "    $netOk = ($LASTEXITCODE -eq 0)",
+        "    $saida = & netsh interface $net set dnsservers \"name=$nome\" source=dhcp 2>&1",
+        "    $codigo = $LASTEXITCODE",
+        "    $netOk = ($codigo -eq 0)",
         "  } else {",
         "    $netOk = ((Benikids-Ultimo (Benikids-NetshEstatico $nome $net $lista)) -eq $true)",
         "  }",
@@ -777,6 +879,7 @@ def _linhas_restaurar():
         "        $vistos[$guid] = $true",
         "        $item = $map[$guid]",
         "        $i = $placa.ifIndex",
+        "        Benikids-PrepararRestore $i $nome $item.ipv4 $item.ipv6 | Out-Null",
         "        $rv4 = [string](Benikids-Ultimo (Benikids-AplicarSalvo $i $nome 'IPv4' $item.ipv4 $guid))",
         "        $rv6 = [string](Benikids-Ultimo (Benikids-AplicarSalvo $i $nome 'IPv6' $item.ipv6 $guid))",
         "        Benikids-DnsLog ('placa ' + $nome + ' virtual ipv4=' + $rv4 + ' ipv6=' + $rv6)",
@@ -787,6 +890,7 @@ def _linhas_restaurar():
         "    $vistos[$guid] = $true",
         "    $item = $map[$guid]",
         "    $i = $placa.ifIndex",
+        "    Benikids-PrepararRestore $i $nome $item.ipv4 $item.ipv6 | Out-Null",
         "    $script:BenikidsErro = ''",
         "    $r4 = [string](Benikids-Ultimo (Benikids-AplicarSalvo $i $nome 'IPv4' $item.ipv4 $guid))",
         "    $e4 = [string]$script:BenikidsErro",
@@ -863,6 +967,7 @@ def linhas_desligar(marca=None):
         "  $i = $placa.ifIndex",
         "  if ($guid -eq '' -or $map.ContainsKey($guid)) { continue }",
         "  if ([string]$placa.Status -ne 'Up') { continue }",
+        "  Benikids-PrepararRestore $i $nome $null $null | Out-Null",
         "  $script:BenikidsErro = ''",
         "  $r4 = [string](Benikids-Ultimo (Benikids-AplicarSalvo $i $nome 'IPv4' $null $guid))",
         "  $e4 = [string]$script:BenikidsErro",

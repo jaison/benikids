@@ -1,5 +1,6 @@
 """DNS CleanBrowsing no Windows: o script elevado, sem tocar na rede."""
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -62,7 +63,10 @@ class DnsFamiliaTest(unittest.TestCase):
         self.assertLess(texto.index("doh do chrome desligado"), texto.index(chamada))
         self.assertIn("if (-not (Test-Path 'HKLM:\\SOFTWARE\\Benikids'))", texto)
         self.assertNotIn("New-Item -Path 'HKLM:\\SOFTWARE\\Benikids' -Force", texto)
-        self.assertNotIn("Unregister-ScheduledTask", texto)
+        # O script embutido desfaz a tarefa se nenhuma rede aceitar o filtro.
+        # O lote que liga, fora do arquivo, não tira a tarefa.
+        executado = texto.split("@'", 1)[0] + texto.split("\n'@", 1)[-1]
+        self.assertNotIn("Unregister-ScheduledTask", executado)
         self.assertIn('-File "C:\\ProgramData\\Benikids\\dns-familia.ps1"', texto)
         self.assertIn("icacls 'C:\\ProgramData\\Benikids\\dns-familia.ps1' /inheritance:r", texto)
         self.assertIn("'*S-1-5-18:(F)'", texto)
@@ -157,7 +161,7 @@ class DnsFamiliaTest(unittest.TestCase):
         self.assertNotIn("\n'@", texto)
         gravar = texto.index("Benikids-GravarAnterior $map | Out-Null")
         fixar = texto.index("Benikids-FixarIpv4 $i $nome $guid $v4")
-        ipv6 = texto.index("Set-DnsClientServerAddress -InterfaceIndex $i -AddressFamily IPv6")
+        ipv6 = texto.index("Set-DnsClientServerAddress -InterfaceIndex $i -ServerAddresses ($ambos.ToArray())")
         self.assertLess(gravar, fixar)
         self.assertLess(texto.index("$r6 = 'sem-ipv6'"), ipv6)
         self.assertLess(fixar, ipv6)
@@ -241,7 +245,10 @@ class DnsFamiliaTest(unittest.TestCase):
         self.assertIn("nao voltou", linha)
         self.assertIn("ipv4=erro", linha)
         self.assertIn("não voltou", dns.aviso_para_os_pais(False, resumo))
-        self.assertIn("filtro não entrou", dns.aviso_para_os_pais(True, "ligado Wi-Fi ipv4=erro ipv6=sem-ipv6"))
+        self.assertIn("não ligou", dns.aviso_para_os_pais(True, "ligado Wi-Fi ipv4=erro ipv6=sem-ipv6"))
+        self.assertNotIn("Uma rede ficou", dns.aviso_para_os_pais(True, "ligado Wi-Fi ipv4=erro ipv6=sem-ipv6"))
+        parcial = "ligado Wi-Fi ipv4=ok ipv6=sem-ipv6; Ethernet ipv4=erro ipv6=sem-ipv6"
+        self.assertIn("filtro não entrou", dns.aviso_para_os_pais(True, parcial))
         self.assertNotIn("sozinho", dns.aviso_para_os_pais(False, resumo))
         self.assertEqual(
             dns.aviso_para_os_pais(False, "desligado Ethernet ipv4=restaurado ipv6=automatico"),
@@ -249,13 +256,19 @@ class DnsFamiliaTest(unittest.TestCase):
         )
         tela = (Path(__file__).resolve().parent.parent / "src" / "frontend" / "launcher-ui.js").read_text()
         self.assertIn("data.aviso", tela)
+        self.assertIn("data.naoLigou", tela)
+        self.assertIn("O filtro não ligou", tela)
+        self.assertIn("box.checked=!!data.ligado && !data.naoLigou", tela)
 
     def test_atualizacao_troca_o_script_sem_ligar_o_filtro(self):
         texto = "\n".join(dns.linhas_atualizar_script())
         self.assertIn("Set-Content -LiteralPath " + dns._ps(dns.SCRIPT), texto)
         self.assertIn("Register-ScheduledTask", texto)
+        # O arquivo embutido pode voltar o registro a 0, mas só com -Marca
+        # (ligar da área dos pais). A atualização não passa -Marca e não mexe no registro.
+        executado = texto.split("@'", 1)[0] + texto.split("\n'@", 1)[-1]
         self.assertNotIn("-Value 1", texto)
-        self.assertNotIn("-Value 0", texto)
+        self.assertNotIn("-Value 0", executado)
         self.assertNotIn("-Marca", texto)
         self.assertIn("& " + dns._ps(dns.SCRIPT), texto)
         self.assertTrue(dns.precisa_atualizar_script(conteudo="script velho"))
@@ -263,6 +276,244 @@ class DnsFamiliaTest(unittest.TestCase):
         self.assertFalse(dns.precisa_atualizar_script(
             conteudo=dns.script_da_tarefa().replace("\n", "\r\n") + "\r\n",
         ))
+
+    def test_nenhuma_rede_nao_diz_ligado_e_desmarca(self):
+        texto = dns.script_da_tarefa()
+        self.assertIn("não ligou (", texto)
+        self.assertIn("$algumErro -and -not $algumOk", texto)
+        self.assertLess(texto.index("$algumErro -and -not $algumOk"), texto.index("não ligou ("))
+        resumo = "não ligou (Wi-Fi 2 ipv4=erro (msg) ipv6=sem-ipv6)"
+        self.assertTrue(dns.nenhuma_rede_filtrada(resumo))
+        linha = dns.linha_de_log(True, resumo, True)
+        self.assertTrue(linha.startswith("dns-familia: não ligou"))
+        self.assertNotIn("dns-familia: ligado", linha)
+        self.assertEqual(
+            dns.linha_de_log(True, "ligado Wi-Fi 2 ipv4=erro ipv6=sem-ipv6", True),
+            "dns-familia: não ligou (Wi-Fi 2 ipv4=erro ipv6=sem-ipv6)",
+        )
+        self.assertFalse(dns.nenhuma_rede_filtrada("ligado nenhuma placa ativa"))
+        self.assertIn("ligado", dns.linha_de_log(True, "ligado nenhuma placa ativa", True))
+        servidor = (Path(__file__).resolve().parent.parent / "src" / "server.py").read_text()
+        self.assertIn('corpo["naoLigou"] = True', servidor)
+        self.assertIn('corpo["ligado"] = False', servidor)
+
+    def test_parametros_existem_no_powershell_51(self):
+        textos = [
+            dns.script_da_tarefa(),
+            "\n".join(dns.linhas_ligar()),
+            "\n".join(dns.linhas_desligar()),
+            "\n".join(dns.linhas_atualizar_script()),
+        ]
+        vistos = set()
+        for texto in textos:
+            for cmdlet in _PARAMS_51:
+                for nomes in _parametros_das_chamadas(texto, cmdlet):
+                    vistos.add(cmdlet)
+                    for nome in nomes:
+                        self.assertIn(
+                            nome,
+                            _PARAMS_51[cmdlet] | _PARAMS_COMUNS,
+                            f"{cmdlet} -{nome} não existe no Windows PowerShell 5.1",
+                        )
+            self.assertNotIn("??", texto)
+            self.assertNotIn("-Parallel", texto)
+            self.assertNotIn("Join-String", texto)
+            self.assertNotIn("-AsHashtable", texto)
+            self.assertNotRegex(texto, r"&&")
+            self.assertNotRegex(texto, r"\|\|")
+            self.assertNotRegex(texto, r"(?<![\w<])\?\.")
+            for linha in texto.splitlines():
+                if "Set-DnsClientServerAddress" in linha:
+                    self.assertNotIn("AddressFamily", linha)
+        self.assertIn("Set-DnsClientServerAddress", vistos)
+        self.assertIn("Get-DnsClientServerAddress", vistos)
+        self.assertIn("Register-ScheduledTask", vistos)
+        self.assertIn("Get-NetIPAddress", vistos)
+
+
+# Parâmetros reais do Windows PowerShell 5.1 (DnsClient, NetTCPIP, NetAdapter,
+# ScheduledTasks, CimCmdlets). O que não está aqui não pode aparecer no script.
+_PARAMS_COMUNS = {
+    "ErrorAction", "ErrorVariable", "WarningAction", "WarningVariable",
+    "Verbose", "Debug", "OutBuffer", "OutVariable", "PipelineVariable",
+    "InformationAction", "InformationVariable",
+}
+_PARAMS_51 = {
+    "Set-DnsClientServerAddress": {
+        "InterfaceAlias", "InterfaceIndex", "ServerAddresses", "Validate",
+        "ResetServerAddresses", "CimSession", "ThrottleLimit", "AsJob",
+        "PassThru", "WhatIf", "Confirm",
+    },
+    "Get-DnsClientServerAddress": {
+        "InterfaceAlias", "InterfaceIndex", "AddressFamily",
+        "CimSession", "ThrottleLimit", "AsJob",
+    },
+    "Get-NetIPAddress": {
+        "IPAddress", "InterfaceIndex", "InterfaceAlias", "AddressFamily", "Type",
+        "PrefixLength", "PrefixOrigin", "SuffixOrigin", "AddressState",
+        "ValidLifetime", "PreferredLifetime", "SkipAsSource", "PolicyStore",
+        "IncludeAllCompartments", "CimSession", "ThrottleLimit", "AsJob",
+    },
+    "Set-NetIPInterface": {
+        "InterfaceAlias", "InterfaceIndex", "AddressFamily", "InputObject",
+        "AdvertiseDefaultRoute", "Advertising", "AutomaticMetric",
+        "BaseReachableTimeMs", "ClampMss", "CompartmentId", "DadRetransmitTimeMs",
+        "DadTransmits", "Dhcp", "DirectedMacWolPattern", "EcnMarking",
+        "ForceArpNdWolPattern", "Forwarding", "IgnoreDefaultRoutes",
+        "InterfaceMetric", "ManagedAddressConfiguration", "NeighborDiscoverySupported",
+        "NeighborUnreachabilityDetection", "NlMtuBytes", "OtherStatefulConfiguration",
+        "PolicyStore", "RetransmitTimeMs", "RouterDiscovery", "WeakHostReceive",
+        "WeakHostSend", "CimSession", "ThrottleLimit", "AsJob", "PassThru",
+        "WhatIf", "Confirm",
+    },
+    "Get-NetAdapter": {
+        "Name", "InterfaceDescription", "IncludeHidden", "Physical",
+        "CimSession", "ThrottleLimit", "AsJob",
+    },
+    "Register-ScheduledTask": {
+        "TaskName", "TaskPath", "Action", "Trigger", "Settings", "User",
+        "Password", "RunLevel", "Description", "Principal", "Force", "Xml",
+        "InputObject", "CimSession", "ThrottleLimit", "AsJob", "WhatIf", "Confirm",
+    },
+    "Unregister-ScheduledTask": {
+        "TaskName", "TaskPath", "CimSession", "ThrottleLimit", "AsJob",
+        "WhatIf", "Confirm",
+    },
+    "Stop-ScheduledTask": {
+        "TaskName", "TaskPath", "CimSession", "ThrottleLimit", "AsJob",
+    },
+    "New-ScheduledTaskAction": {
+        "Execute", "Argument", "WorkingDirectory", "Id",
+        "CimSession", "ThrottleLimit", "AsJob",
+    },
+    "New-ScheduledTaskTrigger": {
+        "At", "AtStartup", "AtLogOn", "Once", "Daily", "Weekly",
+        "DaysInterval", "WeeksInterval", "DaysOfWeek", "RandomDelay",
+        "RepetitionInterval", "RepetitionDuration", "User",
+        "CimSession", "ThrottleLimit", "AsJob",
+    },
+    "New-ScheduledTaskPrincipal": {
+        "UserId", "LogonType", "RunLevel", "ProcessTokenSidType",
+        "RequiredPrivilege", "Id", "CimSession", "ThrottleLimit", "AsJob",
+    },
+    "New-ScheduledTaskSettingsSet": {
+        "DisallowDemandStart", "DisallowHardTerminate", "Compatibility",
+        "AllowStartIfOnBatteries", "Disable", "Hidden", "RunOnlyIfIdle",
+        "IdleWaitTimeout", "IdleDuration", "RestartOnIdle", "DontStopOnIdleEnd",
+        "ExecutionTimeLimit", "RestartCount", "RestartInterval",
+        "StartWhenAvailable", "RunOnlyIfNetworkAvailable", "NetworkName",
+        "NetworkId", "WakeToRun", "DontStopIfGoingOnBatteries",
+        "MultipleInstances", "Priority", "DeleteExpiredTaskAfter",
+        "CimSession", "ThrottleLimit", "AsJob",
+    },
+    "Get-CimClass": {
+        "ClassName", "Namespace", "MethodName", "PropertyName", "QualifierName",
+        "CimSession", "OperationTimeoutSec",
+    },
+    "New-CimInstance": {
+        "ClassName", "Namespace", "Property", "Key", "ClientOnly", "CimClass",
+        "CimSession", "OperationTimeoutSec",
+    },
+}
+
+
+def _pular_string(texto, k):
+    aspa = texto[k]
+    k += 1
+    while k < len(texto):
+        if texto[k] == "`" and aspa == '"':
+            k += 2
+            continue
+        if texto[k] == aspa:
+            return k + 1
+        k += 1
+    return k
+
+
+def _pular_fecho(texto, k, abre, fecha):
+    profundidade = 0
+    while k < len(texto):
+        c = texto[k]
+        if c in "'\"":
+            k = _pular_string(texto, k)
+            continue
+        if c == abre:
+            profundidade += 1
+        elif c == fecha:
+            profundidade -= 1
+            if profundidade == 0:
+                return k + 1
+        k += 1
+    return k
+
+
+def _pular_atomo(texto, k):
+    if k >= len(texto):
+        return k
+    if texto[k] in "'\"":
+        return _pular_string(texto, k)
+    if texto[k] == "(":
+        return _pular_fecho(texto, k, "(", ")")
+    if texto[k] == "@" and k + 1 < len(texto) and texto[k + 1] == "(":
+        return _pular_fecho(texto, k + 1, "(", ")")
+    if texto[k] == "@" and k + 1 < len(texto) and texto[k + 1] == "{":
+        return _pular_fecho(texto, k + 1, "{", "}")
+    if texto[k] == "$" and k + 1 < len(texto) and texto[k + 1] == "(":
+        return _pular_fecho(texto, k + 1, "(", ")")
+    while k < len(texto) and texto[k] not in " \t\r\n|;)}":
+        if texto[k] in "'\"":
+            k = _pular_string(texto, k)
+            continue
+        if texto[k] == "(":
+            k = _pular_fecho(texto, k, "(", ")")
+            continue
+        k += 1
+    return k
+
+
+def _parametros_das_chamadas(texto, cmdlet):
+    """Nomes -Parâmetro de cada chamada, sem entrar em bloco { } nem em string."""
+    achados = []
+    i = 0
+    n = len(texto)
+    while True:
+        j = texto.find(cmdlet, i)
+        if j < 0:
+            break
+        antes = texto[j - 1] if j else " "
+        depois = texto[j + len(cmdlet)] if j + len(cmdlet) < n else " "
+        if antes.isalnum() or antes in "_-" or depois.isalnum() or depois in "_-":
+            i = j + len(cmdlet)
+            continue
+        k = j + len(cmdlet)
+        nomes = []
+        while k < n:
+            c = texto[k]
+            if c in " \t\r":
+                k += 1
+                continue
+            if c in "\n|;)}":
+                break
+            if c == "{":
+                break
+            if c == "(":
+                k = _pular_fecho(texto, k, "(", ")")
+                continue
+            if c in "'\"":
+                k = _pular_string(texto, k)
+                continue
+            if c == "-" and k + 1 < n and texto[k + 1].isalpha():
+                m = re.match(r"-([A-Za-z][A-Za-z0-9]*)", texto[k:])
+                nomes.append(m.group(1))
+                k += m.end()
+                if k < n and texto[k] == ":":
+                    k += 1
+                    k = _pular_atomo(texto, k)
+                continue
+            k = _pular_atomo(texto, k)
+        achados.append(nomes)
+        i = max(k, j + len(cmdlet))
+    return achados
 
 
 if __name__ == "__main__":

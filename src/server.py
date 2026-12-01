@@ -2065,6 +2065,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             log_runtime_event("dns.familia", level="info" if ok else "warning")
             if ok:
                 corpo = {"status": "ok", **estado}
+                if dns_familia.nenhuma_rede_filtrada(resumo):
+                    corpo["ligado"] = False
+                    corpo["naoLigou"] = True
                 aviso = dns_familia.aviso_para_os_pais(body["ligado"], resumo)
                 if aviso:
                     corpo["aviso"] = aviso
