@@ -567,11 +567,13 @@ document.addEventListener('change',async event=>{
       box.checked=!quer;
       if(msg) msg.textContent=data.message||'Não deu para mudar o filtro (senha cancelada ou erro).';
     }else{
-      box.checked=!!data.ligado;
+      box.checked=!!data.ligado && !data.naoLigou;
       dnsFamiliaPronto=true;
-      if(msg) msg.textContent=data.aviso||(data.ligado
-        ?'Filtro ligado. Vale para as redes deste computador, mesmo depois de Sair.'
-        :'Filtro desligado. As redes voltaram ao DNS que tinham antes. Rede sem esse registro fica no automático.');
+      if(msg) msg.textContent=data.aviso||(data.naoLigou
+        ?'O filtro não ligou. A internet ficou como estava. Pode tentar de novo.'
+        :(box.checked
+          ?'Filtro ligado. Vale para as redes deste computador, mesmo depois de Sair.'
+          :'Filtro desligado. As redes voltaram ao DNS que tinham antes. Rede sem esse registro fica no automático.'));
     }
   }catch(e){
     box.checked=!quer;
