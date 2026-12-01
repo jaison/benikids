@@ -198,13 +198,31 @@ class PoliticasTest(unittest.TestCase):
             def CreateKey(self, _raiz, _caminho):
                 raise PermissionError("acesso negado")
 
+        pe._aviso_registro_desenhos = False
         with tempfile.TemporaryDirectory() as raiz, mock.patch.object(pe, "_log") as log:
             destino = os.path.join(raiz, "Desenhos")
-            self.assertFalse(pe.gravar_politica_de_desenhos(destino, winreg=Registro()))
+            self.assertFalse(pe.gravar_politica_de_desenhos(
+                destino, winreg=Registro(), url="https://kleki.com/"))
+            self.assertFalse(pe.gravar_politica_de_desenhos(
+                destino, winreg=Registro(), url="https://www.autodraw.com/"))
+        self.assertEqual(log.call_count, 1)
         texto = log.call_args[0][0]
         self.assertIn("HKCU", texto)
         self.assertIn("acesso negado", texto)
         self.assertIn("preferência do perfil", texto)
+        self.assertIn("kleki.com", texto)
+        self.assertNotIn("autodraw.com", texto)
+
+    def test_site_que_nao_e_desenho_nao_tenta_o_registro(self):
+        class Bomba:
+            def CreateKey(self, *_args):
+                raise AssertionError("não era desenho")
+
+        pe._aviso_registro_desenhos = False
+        with mock.patch.object(pe, "_log") as log:
+            self.assertFalse(pe.gravar_politica_de_desenhos(
+                r"C:\Imagens\Desenhos", winreg=Bomba(), url="https://kiddogames.fun/"))
+        log.assert_not_called()
 
     def test_gerenciador_de_senhas_desligado(self):
         texto = "\n".join(pe.script_aplicar())

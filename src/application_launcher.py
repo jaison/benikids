@@ -254,7 +254,9 @@ def external_browser_command(
             except OSError as erro:
                 politicas_edge._log(f"desenhos: não criei a pasta: {erro}")
             if os.name == "nt":
-                politicas_edge.gravar_politica_de_desenhos(pasta)
+                # Só o desenho. Um usuário comum não grava HKCU (WinError 5): tenta
+                # de novo a cada abertura; o aviso no log sai uma vez por sessão.
+                politicas_edge.gravar_politica_de_desenhos(pasta, url=url)
             prefs = politicas_edge.preferencias_de_desenho(CHROMIUM_PREFERENCES, pasta)
             apagar = ("download_restrictions",)
         ensure_chromium_preferences(profile, prefs, apagar=apagar)

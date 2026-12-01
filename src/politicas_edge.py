@@ -177,13 +177,23 @@ def preferencias_de_desenho(base, pasta):
     return prefs
 
 
-def gravar_politica_de_desenhos(pasta, winreg=None):
+# A falha no HKCU (usuário comum, WinError 5) se repete a cada site. Uma vez basta.
+_aviso_registro_desenhos = False
+
+
+def gravar_politica_de_desenhos(pasta, winreg=None, url=None):
     """HKCU do usuário atual: baixa em `pasta` sem perguntar. Não precisa de UAC.
 
-    Devolve True se gravou. Fora do Windows, False (a preferência do perfil cobre).
-    Um usuário comum não consegue criar HKCU\\Software\\Policies: a falha vai
-    para o log, e o perfil do desenho salva mesmo assim.
+    Com `url`, só tenta se for um site de desenho (Kleki, Autodraw, Colorir).
+    Sem `url`, quem chamou já conferiu. Devolve True se gravou. Fora do Windows,
+    False (a preferência do perfil cobre). Um usuário comum não consegue criar
+    HKCU\\Software\\Policies: a falha vai para o log uma vez por sessão, e o
+    perfil do desenho salva mesmo assim. A gravação é tentada de novo na próxima
+    abertura de um desenho; o aviso não.
     """
+    global _aviso_registro_desenhos
+    if url is not None and not site_salva_em_desenhos(url):
+        return False
     if winreg is None:
         if os.name != "nt":
             return False
@@ -194,10 +204,14 @@ def gravar_politica_de_desenhos(pasta, winreg=None):
             winreg.SetValueEx(chave, "DownloadDirectory", 0, winreg.REG_SZ, pasta)
             winreg.SetValueEx(chave, "PromptForDownloadLocation", 0, winreg.REG_DWORD, 0)
     except OSError as erro:
-        _log(
-            "desenhos: não gravei a pasta no registro do usuário "
-            f"(HKCU\\{RAIZ_USUARIO}): {erro}. O desenho usa a preferência do perfil."
-        )
+        if not _aviso_registro_desenhos:
+            _aviso_registro_desenhos = True
+            host = host_do_site(url) if url else "desenho"
+            _log(
+                "desenhos: não gravei a pasta no registro do usuário "
+                f"(HKCU\\{RAIZ_USUARIO}) ao abrir {host}: {erro}. "
+                "O desenho usa a preferência do perfil."
+            )
         return False
     return True
 
