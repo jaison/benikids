@@ -439,6 +439,52 @@ def fechar_extra(hwnd, classe):
     return ok
 
 
+def listar_por_classe(classes):
+    """Janelas visíveis de nível superior dessas classes, a da frente primeiro.
+
+    A barra e a área de trabalho nunca entram, mesmo se a classe vier na lista.
+    GetClassName e GetWindowText leem a legenda; não mandam mensagem ao processo.
+    """
+    import quiosque_edge
+
+    permitidas = frozenset(str(c) for c in classes) - quiosque_edge.CLASSES_DO_SHELL
+    if not permitidas:
+        return []
+    achadas = []
+    classe_buf = ctypes.create_unicode_buffer(256)
+    titulo_buf = ctypes.create_unicode_buffer(512)
+
+    def cada(h, _):
+        if not user32.IsWindowVisible(h):
+            return True
+        user32.GetClassNameW(h, classe_buf, len(classe_buf))
+        classe = classe_buf.value
+        if classe not in permitidas:
+            return True
+        user32.GetWindowTextW(h, titulo_buf, len(titulo_buf))
+        achadas.append({
+            "hwnd": h,
+            "classe": classe,
+            "titulo": titulo_buf.value,
+            "dono": bool(user32.GetWindow(h, GW_OWNER)),
+            "visivel": True,
+        })
+        return True
+
+    user32.EnumWindows(WNDENUMPROC(cada), 0)
+    return achadas
+
+
+def fechar_pasta(hwnd, classe):
+    """WM_CLOSE numa janela de pasta. Não é a barra, nem a área de trabalho,
+    e não mexe no processo explorer.exe."""
+    import quiosque_edge
+
+    if not quiosque_edge.pode_fechar_explorador(classe):
+        return False
+    return fechar_extra(hwnd, classe)
+
+
 def travada(h):
     """O Windows considera a janela "Não respondendo" (5 s sem processar mensagens)."""
     return bool(h) and bool(user32.IsHungAppWindow(h))

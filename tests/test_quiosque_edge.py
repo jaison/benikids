@@ -136,6 +136,59 @@ class DecisaoTests(unittest.TestCase):
         self.assertEqual(estado.observar([dialogo, firefox]), [])
         self.assertFalse(estado.edge)
 
+    def test_pasta_nova_fecha_e_a_que_ja_estava_fica(self):
+        antiga = janela("velha", "CabinetWClass", "Documentos")
+        barra = janela("barra", "Shell_TrayWnd", "Barra")
+        mesa = janela("mesa", "Progman", "")
+        fundo = janela("fundo", "WorkerW", "")
+        outra_barra = janela("barra2", "Shell_SecondaryTrayWnd", "")
+        estado = q.Explorador()
+        pedidos = []
+
+        def fechar(hwnd, classe):
+            pedidos.append((hwnd, classe))
+            return True
+
+        # a primeira vista só memoriza, inclusive se a pasta já estava aberta
+        self.assertEqual(q.fechar_pastas_novas(estado, [antiga, barra, mesa, fundo, outra_barra], fechar), [])
+        self.assertEqual(pedidos, [])
+        self.assertEqual(estado.conhecidas, {"velha"})
+        for classe in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW", "Chrome_WidgetWin_1"):
+            self.assertFalse(q.pode_fechar_explorador(classe), classe)
+        self.assertTrue(q.pode_fechar_explorador("CabinetWClass"))
+        self.assertTrue(q.pode_fechar_explorador("ExploreWClass"))
+
+        nova = janela("nova", "CabinetWClass", "Desenhos")
+        velha_classe = janela("velha2", "ExploreWClass", "Imagens")
+        # a antiga fica; as duas novas fecham. A barra, mesmo na lista, não.
+        linhas = q.fechar_pastas_novas(
+            estado, [nova, antiga, velha_classe, barra, mesa], fechar,
+        )
+        self.assertEqual(pedidos, [("nova", "CabinetWClass"), ("velha2", "ExploreWClass")])
+        self.assertEqual(linhas, [
+            "quiosque: fechei o Explorador de Arquivos (CabinetWClass, Desenhos)",
+            "quiosque: fechei o Explorador de Arquivos (ExploreWClass, Imagens)",
+        ])
+        # ainda aberta: pede de novo, sem repetir o log
+        self.assertEqual(q.fechar_pastas_novas(estado, [nova, antiga], fechar), [])
+        self.assertEqual(pedidos[-1], ("nova", "CabinetWClass"))
+        # sumiu e o hwnd voltou numa pasta nova: fecha e avisa de novo
+        self.assertEqual(q.fechar_pastas_novas(estado, [antiga], fechar), [])
+        self.assertEqual(
+            q.fechar_pastas_novas(estado, [janela("nova", "CabinetWClass", "Outra"), antiga], fechar),
+            ["quiosque: fechei o Explorador de Arquivos (CabinetWClass, Outra)"],
+        )
+
+    def test_pasta_que_nao_fechou_nao_entra_no_log(self):
+        estado = q.Explorador()
+        q.fechar_pastas_novas(estado, [], lambda hwnd, classe: True)
+        nova = janela("nova", "CabinetWClass", "Desenhos")
+        self.assertEqual(q.fechar_pastas_novas(estado, [nova], lambda hwnd, classe: False), [])
+        self.assertEqual(
+            q.fechar_pastas_novas(estado, [nova], lambda hwnd, classe: True),
+            ["quiosque: fechei o Explorador de Arquivos (CabinetWClass, Desenhos)"],
+        )
+
     def test_titulo_curto_cabe_numa_linha(self):
         self.assertEqual(q.titulo_curto("  Abrir\narquivo  "), "Abrir arquivo")
         self.assertEqual(q.titulo_curto(""), "(sem título)")

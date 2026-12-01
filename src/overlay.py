@@ -759,6 +759,7 @@ class AppOverlay:
         # o resto fecha na thread de trabalho.
         self.quiosque = None
         self.quiosque_logados = set()
+        self.explorador = quiosque_edge.Explorador()
         if WINDOWS:
             self.root.after(300, lambda: self.trazer_app_quando_abrir(PrimeiraJanela()))
             if sem_moldura_no_inicio(tile_id):
@@ -1059,8 +1060,21 @@ class AppOverlay:
                     "quiosque: deixei a bolha de download do Edge ("
                     f"{janela.get('classe')}, {quiosque_edge.titulo_curto(janela.get('titulo'))})"
                 )
+            self._fechar_pastas_novas()
         except Exception as erro:  # noqa: BLE001 — a volta seguinte tenta de novo
             self.log_uma_vez(f"overlay: erro no quiosque: {type(erro).__name__}: {erro}")
+
+    def _fechar_pastas_novas(self):
+        """Janela nova do Explorador (o "Mostrar na pasta" da bolha). WM_CLOSE nela.
+
+        A que já existia quando este site abriu fica. A trava do iniciador olha de
+        novo desde o começo do Benikids, inclusive no menu, e não mata o explorer.exe.
+        """
+        if getattr(self, "explorador", None) is None:
+            self.explorador = quiosque_edge.Explorador()
+        janelas = win.listar_por_classe(quiosque_edge.CLASSES_DO_EXPLORADOR)
+        for linha in quiosque_edge.fechar_pastas_novas(self.explorador, janelas, win.fechar_pasta):
+            log_windows(linha)
 
     # ----- limites por categoria -----
     def poll_usage(self):

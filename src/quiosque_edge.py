@@ -8,11 +8,15 @@ por elas, e o overlay não pode passar a tratar essa janela como o app.
 
 A bolha de download do desenho também nasce assim (Chrome_WidgetWin_1, sem
 título, pendurada na janela do quiosque, pequena). Fechar essa bolha com
-WM_CLOSE cancela o arquivo. Ela fica; o resto continua fechando.
+WM_CLOSE cancela o arquivo. Ela fica; o resto continua fechando. O "Mostrar na
+pasta" dessa bolha abre o Explorador (outro processo, CabinetWClass). Essa
+janela nova fecha com WM_CLOSE na janela. O processo explorer.exe fica: ele é
+a barra e a área de trabalho.
 
 Este módulo não usa ctypes: a decisão é testável fora do Windows. Quem fecha
 de verdade é o plataforma_windows, com PostMessage (não espera o outro app,
-sem AttachThreadInput), na thread de trabalho do overlay.
+sem AttachThreadInput). O overlay faz isso na thread de trabalho; a trava do
+iniciador faz o mesmo o tempo todo, do menu ao Sair.
 """
 
 WM_CLOSE = 0x0010
@@ -31,6 +35,19 @@ CLASSES_INTOCADAS = frozenset({
     "IME",
     "MSCTFIME UI",
     "CiceroUIWndFrame",
+})
+
+# Pasta do Explorador. Não é a barra nem a área de trabalho (essas também são
+# janelas do explorer.exe; fechá-las ou matar o processo derruba a sessão).
+CLASSES_DO_EXPLORADOR = frozenset({
+    "CabinetWClass",
+    "ExploreWClass",
+})
+CLASSES_DO_SHELL = frozenset({
+    "Shell_TrayWnd",
+    "Shell_SecondaryTrayWnd",
+    "Progman",
+    "WorkerW",
 })
 
 
@@ -62,6 +79,74 @@ def e_bolha_de_download(janela):
     except (TypeError, ValueError):
         return False
     return 0 <= area <= BOLHA_AREA_MAXIMA
+
+
+def pode_fechar_explorador(classe):
+    """True só para uma janela de pasta. Barra e área de trabalho nunca."""
+    classe = str(classe or "")
+    if classe in CLASSES_DO_SHELL:
+        return False
+    return classe in CLASSES_DO_EXPLORADOR
+
+
+class Explorador:
+    """Fecha janela NOVA de pasta. As que já estavam na primeira vista ficam.
+
+    A primeira vista é o começo do Benikids (a trava liga antes do menu). Uma
+    janela que sumiu sai da lista: se o Windows reaproveitar o hwnd, a nova
+    fecha. Não mata processo e não escolhe a barra nem a área de trabalho.
+    """
+
+    def __init__(self):
+        self.conhecidas = None
+        self.ja_loguei = set()
+
+    def _pastas(self, janelas):
+        saida = []
+        for janela in janelas or []:
+            if not isinstance(janela, dict) or not janela.get("visivel", True):
+                continue
+            if not pode_fechar_explorador(janela.get("classe")) or not janela.get("hwnd"):
+                continue
+            saida.append(janela)
+        return saida
+
+    def para_fechar(self, janelas):
+        """A primeira chamada só memoriza. As seguintes devolvem as janelas novas."""
+        pastas = self._pastas(janelas)
+        hwnds = {janela["hwnd"] for janela in pastas}
+        if self.conhecidas is None:
+            self.conhecidas = set(hwnds)
+            return []
+        novas = [janela for janela in pastas if janela["hwnd"] not in self.conhecidas]
+        self.conhecidas &= hwnds
+        # hwnd que sumiu pode ser reaproveitado numa pasta nova: o log volta a valer
+        self.ja_loguei &= hwnds
+        return novas
+
+
+def fechar_pastas_novas(estado, janelas, fechar):
+    """Manda fechar cada pasta nova. `fechar(hwnd, classe)` devolve True se pediu.
+
+    A mesma janela é pedida de novo na volta seguinte (o WM_CLOSE pode não ter
+    valido ainda), mas a frase do log sai uma vez. Devolve essas frases.
+    """
+    linhas = []
+    for janela in estado.para_fechar(janelas):
+        classe = str(janela.get("classe") or "")
+        hwnd = janela.get("hwnd")
+        if not pode_fechar_explorador(classe) or not hwnd:
+            continue
+        if not fechar(hwnd, classe):
+            continue
+        if hwnd in estado.ja_loguei:
+            continue
+        estado.ja_loguei.add(hwnd)
+        linhas.append(
+            "quiosque: fechei o Explorador de Arquivos ("
+            f"{classe}, {titulo_curto(janela.get('titulo'))})"
+        )
+    return linhas
 
 
 def mensagens_para_fechar(classe):
