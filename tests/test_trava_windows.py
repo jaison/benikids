@@ -220,6 +220,21 @@ class ThreadsTests(unittest.TestCase):
         self.assertTrue(any("a thread caiu: AttributeError: hwnd" in linha for linha in log))
         self.assertIn("trava (barra): parou", log)
 
+    def test_pasta_nova_fecha_sem_matar_o_explorer(self):
+        codigo = Path(trava.__file__).read_text(encoding="utf-8")
+        self.assertIn("fechar_pastas_novas", codigo)
+        self.assertIn("Shell_TrayWnd", codigo)
+        self.assertNotIn("taskkill", codigo.lower())
+        self.assertNotIn("TerminateProcess", codigo)
+        plat = (Path(trava.__file__).resolve().parent / "plataforma_windows.py").read_text(encoding="utf-8")
+        corpo = plat.split("def fechar_pasta", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("pode_fechar_explorador", corpo)
+        self.assertNotIn("TerminateProcess", corpo)
+        self.assertNotIn("SendMessage", corpo)
+        lista = plat.split("def listar_por_classe", 1)[1].split("\ndef ", 1)[0]
+        self.assertIn("CLASSES_DO_SHELL", lista)
+        self.assertNotIn("SendMessage", lista)
+
     def test_the_same_error_is_logged_once(self):
         log = []
         erro_de = trava.LogDeErro(log.append)

@@ -537,6 +537,7 @@ class QuiosqueNaoAdotaTests(unittest.TestCase):
                     "dono": False, "area": 1920 * 1080, "visivel": True}
         falso = mock.Mock()
         falso.descrever_janelas.return_value = [popup, bolha, quiosque]
+        falso.listar_por_classe.return_value = []
         falso.arvore.return_value = [10]
         falso.travada.return_value = False
         falso.esta_maximizada.return_value = True

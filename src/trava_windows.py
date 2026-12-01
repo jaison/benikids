@@ -1,4 +1,5 @@
-"""Fecha as saídas do Windows enquanto o Benikids está aberto: tecla Windows e barra de tarefas.
+"""Fecha as saídas do Windows enquanto o Benikids está aberto: tecla Windows, barra de tarefas
+e janela nova do Explorador de Arquivos.
 
 Roda dentro do iniciador (beni_windows.py), o único processo do Benikids que fica vivo
 do começo ao fim (com o menu nativo, com o menu web de reserva, com um app aberto e
@@ -20,6 +21,10 @@ na área dos pais) e que reabre os outros quando caem.
   Uma janela invisível recebe o "TaskbarCreated" do Explorer reiniciado e esconde a
   barra nova na hora; a conferência a cada 250 ms fica de reserva. Se o foco cair na
   área de trabalho ou na barra, volta para a última janela que estava na frente.
+- Explorador de Arquivos: uma janela de pasta (CabinetWClass / ExploreWClass) que
+  aparecer depois que o Benikids abriu recebe WM_CLOSE. As que já estavam abertas
+  ficam. Não mata o explorer.exe e não mexe na barra (Shell_TrayWnd) nem na área
+  de trabalho (Progman, WorkerW). Vale até o Sair, no menu e com um app aberto.
 
 Queda do iniciador (pior caso): a tecla Windows volta sozinha, mas a barra fica
 escondida até o Explorer reiniciar, a pessoa sair e entrar no Windows ou o Benikids
@@ -32,6 +37,8 @@ import os
 import threading
 import time
 import traceback
+
+import quiosque_edge
 
 VK_ESCAPE = 0x1B
 VK_LWIN = 0x5B
@@ -415,8 +422,22 @@ class Trava:
         erro_de = LogDeErro(self.log)
         taskbar_created = user32.RegisterWindowMessageW("TaskbarCreated")
         foco = Foco()
+        explorador = quiosque_edge.Explorador()
         rapido = {"ate": 0.0, "timer": 0, "janela": None}
         TIMER_RAPIDO = 2
+
+        def fechar_pastas():
+            """Memoriza as pastas da primeira vez; fecha as que nascerem depois."""
+            ja_viu = explorador.conhecidas is not None
+            linhas = quiosque_edge.fechar_pastas_novas(
+                explorador,
+                win.listar_por_classe(quiosque_edge.CLASSES_DO_EXPLORADOR),
+                win.fechar_pasta,
+            )
+            if not ja_viu and explorador.conhecidas is not None:
+                self.log("quiosque: janela nova do Explorador fecha; as que já estavam abertas ficam")
+            for linha in linhas:
+                self.log(linha)
 
         def classe_de(h):
             buf = ctypes.create_unicode_buffer(64)
@@ -433,6 +454,10 @@ class Trava:
                 rapido["timer"] = user32.SetTimer(hwnd, TIMER_RAPIDO, RAPIDO_MS, None)
 
         def conferir():
+            try:
+                fechar_pastas()
+            except Exception as erro:  # noqa: BLE001
+                erro_de("quiosque", erro)
             try:
                 if self.barra.manter():
                     acelerar(rapido["janela"])
@@ -527,6 +552,10 @@ class Trava:
         if not user32.SetTimer(None, 0, INTERVALO_MS, None):
             self.log(f"barra: sem a conferência periódica (erro {ctypes.get_last_error()})")
         self.log("barra: vigiando (aviso de janela, TaskbarCreated e a cada 250 ms)")
+        try:
+            fechar_pastas()  # antes do menu: as pastas já abertas ficam
+        except Exception as erro:  # noqa: BLE001
+            erro_de("quiosque", erro)
         pronta.set()
         msg = wintypes.MSG()
         try:
