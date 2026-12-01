@@ -144,9 +144,11 @@ class EdgeCommandTest(unittest.TestCase):
             limpo = json.loads(velho.read_text())
             self.assertNotIn("download_restrictions", limpo)
             # o outro site continua sem pasta de download e no perfil de sempre
+            chamadas = politica.call_count
             outro = external_browser_command(
                 "msedge.exe", "https://kiddogames.fun/", root, profile_id="child-1",
             )
+            self.assertEqual(politica.call_count, chamadas)
             perfil_comum = os.path.join(root, "external-chromium-profile-child-1")
             self.assertIn(f"--user-data-dir={perfil_comum}", outro)
             self.assertFalse(any("desenhos" in a for a in outro))
