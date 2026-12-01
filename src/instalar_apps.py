@@ -394,11 +394,18 @@ def instalar_como_admin(pares, pasta, ao_terminar_app=None, politicas=False, dns
         f.write(texto)
     pedido = (
         "Start-Process powershell.exe -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "
-        + _ps(f'-NoProfile -ExecutionPolicy Bypass -File "{script}"')
+        + _ps(
+            f'-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "{script}"'
+        )
     )
     try:
-        proc = subprocess.Popen(["powershell.exe", "-NoProfile", "-Command", pedido],
-                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=SEM_CONSOLE)
+        # O -WindowStyle do Start-Process não esconde quando há -Verb RunAs.
+        # O Hidden vai nos argumentos do processo elevado. A janela de
+        # andamento é a do Python, não esta.
+        proc = subprocess.Popen(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", pedido],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=SEM_CONSOLE,
+        )
     except OSError:
         return {}
     avisados = set()
