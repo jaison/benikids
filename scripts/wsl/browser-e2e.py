@@ -1238,19 +1238,27 @@ def run_scenarios(browser, release_fixture, installed_version, artifacts, restor
 
 
 def run_accessibility_scenarios(browser, artifacts):
+    # "Reading" precisa estar salvo. Se existir só na memória, o Enter recebe
+    # "gone", o menu esconde a abertura na hora e recarrega os tiles do disco
+    # (a coleção do itch cabe numa página, e o swipe não anda).
     prepared = browser.evaluate(
-        "(() => {"
+        "(async () => {"
         " if(!document.getElementById('admin').classList.contains('hidden')) closeAdmin();"
+        " if(typeof esperarConfigMaisNovo==='function') await esperarConfigMaisNovo();"
         " cfg.layoutMode='gross'; cfg.currentPage=0;"
         " cfg.tiles=cfg.tiles.slice(0,1).concat(["
         "  {id:'reading',label:'Reading',emoji:'📚',cmd:['true'],visible:true},"
         "  {id:'puzzles',label:'Puzzles',emoji:'🧩',cmd:['true'],visible:true},"
         "  {id:'drawing',label:'Drawing',emoji:'✏️',cmd:['true'],visible:true},"
         "  {id:'science',label:'Science',emoji:'🔬',cmd:['true'],visible:true}"
-        " ]); focusedTileIndex=0; renderAll();"
-        " return visibleTiles().length===5 && pageCount()===2 && "
+        " ]);"
+        " await persistConfig();"
+        " cfg.currentPage=0; focusedTileIndex=0; renderAll();"
+        " const segunda=tilesForPage(0)[1];"
+        " return pageCount()>=2 && !!segunda && segunda.label==='Reading' && "
         "document.querySelectorAll('#grid .tile:not(.placeholder)').length===4;"
-        "})()"
+        "})()",
+        await_promise=True,
     )
     if prepared is not True:
         raise AssertionError("Accessibility fixture did not create a second page")
@@ -1352,28 +1360,16 @@ def run_accessibility_scenarios(browser, artifacts):
     )
     log_scenario("keyboard-only flow keeps real focus and operates Parent settings")
 
-    # O Enter no bloco "Reading" (só na memória) recebe "gone" e o menu
-    # recarrega os tiles salvos. A coleção do itch cabe numa página, então
-    # a segunda página é gravada: um reload seguinte não apaga o swipe.
-    segunda_pagina = browser.evaluate(
+    pronta = browser.evaluate(
         "(async()=>{"
-        " if(typeof esperarConfigMaisNovo==='function') await esperarConfigMaisNovo();"
-        " cfg.layoutMode='gross'; cfg.currentPage=0;"
-        " cfg.tiles=cfg.tiles.slice(0,1).concat(["
-        "  {id:'reading',label:'Reading',emoji:'📚',cmd:['true'],visible:true},"
-        "  {id:'puzzles',label:'Puzzles',emoji:'🧩',cmd:['true'],visible:true},"
-        "  {id:'drawing',label:'Drawing',emoji:'✏️',cmd:['true'],visible:true},"
-        "  {id:'science',label:'Science',emoji:'🔬',cmd:['true'],visible:true}"
-        " ]);"
-        " await persistConfig();"
         " if(typeof esperarConfigMaisNovo==='function') await esperarConfigMaisNovo();"
         " cfg.currentPage=0; focusedTileIndex=0; renderAll();"
         " return pageCount()>=2;"
         "})()",
         await_promise=True,
     )
-    if segunda_pagina is not True:
-        raise AssertionError("Swipe fixture did not keep a second page after saving")
+    if pronta is not True:
+        raise AssertionError("Swipe fixture lost the second page")
     browser.touch_swipe(700, 400, 100, 400)
     try:
         browser.wait_for(
