@@ -1294,12 +1294,23 @@ def run_accessibility_scenarios(browser, artifacts):
         "document.getElementById('startOverlay').classList.contains('hidden')",
         timeout=3,
     )
-    for _ in range(10):
+    # O "gone" redesenha o menu e o foco volta para o bloco. Espera esse
+    # reload acabar, senão o Tab é desfeito no meio do caminho.
+    browser.evaluate(
+        "(async()=>{"
+        " if(typeof esperarConfigMaisNovo==='function') await esperarConfigMaisNovo();"
+        " if(typeof updateTileFocus==='function') updateTileFocus();"
+        " return true;"
+        "})()",
+        await_promise=True,
+    )
+    for _ in range(15):
         if browser.evaluate("document.activeElement.id==='parentBtn'") is True:
             break
         browser.key_press("Tab")
     else:
-        raise AssertionError("Tab navigation did not reach Parent settings")
+        if browser.evaluate("document.activeElement.id==='parentBtn'") is not True:
+            raise AssertionError("Tab navigation did not reach Parent settings")
     browser.key_press("Enter")
     browser.wait_for(
         "!document.getElementById('pin').classList.contains('hidden') && "
