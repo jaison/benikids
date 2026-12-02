@@ -1238,9 +1238,9 @@ def run_scenarios(browser, release_fixture, installed_version, artifacts, restor
 
 
 def run_accessibility_scenarios(browser, artifacts):
-    # "Reading" precisa estar salvo. Se existir só na memória, o Enter recebe
-    # "gone", o menu esconde a abertura na hora e recarrega os tiles do disco
-    # (a coleção do itch cabe numa página, e o swipe não anda).
+    # Espera o reload que a saída da área dos pais dispara, e só então monta
+    # a segunda página na memória. "Reading" não é gravado: o Enter recebe
+    # "gone" (não tenta abrir "true", que aqui responde 503 e segura a abertura).
     prepared = browser.evaluate(
         "(async () => {"
         " if(!document.getElementById('admin').classList.contains('hidden')) closeAdmin();"
@@ -1251,11 +1251,8 @@ def run_accessibility_scenarios(browser, artifacts):
         "  {id:'puzzles',label:'Puzzles',emoji:'🧩',cmd:['true'],visible:true},"
         "  {id:'drawing',label:'Drawing',emoji:'✏️',cmd:['true'],visible:true},"
         "  {id:'science',label:'Science',emoji:'🔬',cmd:['true'],visible:true}"
-        " ]);"
-        " await persistConfig();"
-        " cfg.currentPage=0; focusedTileIndex=0; renderAll();"
-        " const segunda=tilesForPage(0)[1];"
-        " return pageCount()>=2 && !!segunda && segunda.label==='Reading' && "
+        " ]); focusedTileIndex=0; renderAll();"
+        " return visibleTiles().length===5 && pageCount()===2 && "
         "document.querySelectorAll('#grid .tile:not(.placeholder)').length===4;"
         "})()",
         await_promise=True,
@@ -1284,9 +1281,13 @@ def run_accessibility_scenarios(browser, artifacts):
         "Tab navigation did not synchronize real and visual tile focus",
     )
     browser.key_press("Enter")
+    # "gone" esconde a abertura assim que o servidor responde. Se a resposta
+    # chegar antes da primeira olhada, o bloco some do menu no reload.
     browser.wait_for(
-        "!document.getElementById('startOverlay').classList.contains('hidden') && "
-        "document.getElementById('startText').textContent.includes(tilesForPage(cfg.currentPage)[1].label)",
+        "(!document.getElementById('startOverlay').classList.contains('hidden') && "
+        "document.getElementById('startText').textContent.includes('Reading')) || "
+        "(document.getElementById('startOverlay').classList.contains('hidden') && "
+        "!cfg.tiles.some(tile => tile.id==='reading'))",
         message="Keyboard activation did not launch the focused tile",
     )
     browser.wait_for(
@@ -1360,11 +1361,23 @@ def run_accessibility_scenarios(browser, artifacts):
     )
     log_scenario("keyboard-only flow keeps real focus and operates Parent settings")
 
+    # O "gone" do Enter recarrega os tiles salvos (cabem numa página).
+    # Grava a segunda página para o gesto sobreviver a esse reload.
     pronta = browser.evaluate(
         "(async()=>{"
         " if(typeof esperarConfigMaisNovo==='function') await esperarConfigMaisNovo();"
+        " cfg.layoutMode='gross'; cfg.currentPage=0;"
+        " const base=cfg.tiles.filter(tile => tile.visible!==false).slice(0,1);"
+        " cfg.tiles=base.concat(["
+        "  {id:'reading',label:'Reading',emoji:'📚',cmd:['true'],visible:true},"
+        "  {id:'puzzles',label:'Puzzles',emoji:'🧩',cmd:['true'],visible:true},"
+        "  {id:'drawing',label:'Drawing',emoji:'✏️',cmd:['true'],visible:true},"
+        "  {id:'science',label:'Science',emoji:'🔬',cmd:['true'],visible:true}"
+        " ]);"
+        " await persistConfig();"
+        " if(typeof esperarConfigMaisNovo==='function') await esperarConfigMaisNovo();"
         " cfg.currentPage=0; focusedTileIndex=0; renderAll();"
-        " return pageCount()>=2;"
+        " return pageCount()>=2 && cfg.tiles.some(tile => tile.id==='reading');"
         "})()",
         await_promise=True,
     )
