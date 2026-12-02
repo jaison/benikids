@@ -26,8 +26,13 @@ async function loadConfig(carimbo){
     const data=await response.json();
     if(velho()){ await ceder(); return; }
     if(!data||typeof data!=='object'||!Array.isArray(data.tiles)) throw new Error('Invalid config response');
+    // A página em que a criança está só vive na memória. Um reload por carimbo
+    // (tiles novos do itch, por exemplo) não pode devolvê-la à primeira página.
+    const mesmaCrianca=!!cfg&&data.activeProfileId===cfg.activeProfileId;
+    const paginaVista=mesmaCrianca&&typeof cfg.currentPage==='number'?cfg.currentPage:null;
     cfg=data;
-    if(typeof cfg.currentPage!=='number') cfg.currentPage=0;
+    if(carimbo!=null&&String(carimbo)!==''&&paginaVista!==null) cfg.currentPage=paginaVista;
+    else if(typeof cfg.currentPage!=='number') cfg.currentPage=0;
     // Um erro ao desenhar (ex.: um script da página que não carregou) não apaga a
     // configuração válida: quem chamou fica sabendo pela etapa 'render'.
     try{
@@ -241,7 +246,13 @@ function renderAll(){
   setIconLabel(shutdownBtn,'power',cfg.shutdownLabel||'Shut down');
   shutdownBtn.style.display=features.shutdownAvailable?'':'none';
   renderProfileButton();
-  document.getElementById('grid').className='grid '+(cfg.layoutMode||'gross');
+  const grid=document.getElementById('grid');
+  // Um redesenho no meio do gesto não pode apagar a animação da página.
+  const entrando=grid.classList.contains('page-enter-next');
+  const voltando=grid.classList.contains('page-enter-back');
+  grid.className='grid '+(cfg.layoutMode||'gross');
+  if(entrando) grid.classList.add('page-enter-next');
+  if(voltando) grid.classList.add('page-enter-back');
   const pc=pageCount();
   if(cfg.currentPage>=pc) cfg.currentPage=pc-1;
   if(cfg.currentPage<0) cfg.currentPage=0;

@@ -1352,9 +1352,9 @@ def run_accessibility_scenarios(browser, artifacts):
     )
     log_scenario("keyboard-only flow keeps real focus and operates Parent settings")
 
-    # O Enter no bloco "Reading" (só na memória) recebe "gone": o menu
-    # recarrega os tiles salvos. Com a coleção do itch, cabem numa página
-    # e o swipe não anda. A segunda página é refeita depois desse reload.
+    # O Enter no bloco "Reading" (só na memória) recebe "gone" e o menu
+    # recarrega os tiles salvos. A coleção do itch cabe numa página, então
+    # a segunda página é gravada: um reload seguinte não apaga o swipe.
     segunda_pagina = browser.evaluate(
         "(async()=>{"
         " if(typeof esperarConfigMaisNovo==='function') await esperarConfigMaisNovo();"
@@ -1364,19 +1364,33 @@ def run_accessibility_scenarios(browser, artifacts):
         "  {id:'puzzles',label:'Puzzles',emoji:'🧩',cmd:['true'],visible:true},"
         "  {id:'drawing',label:'Drawing',emoji:'✏️',cmd:['true'],visible:true},"
         "  {id:'science',label:'Science',emoji:'🔬',cmd:['true'],visible:true}"
-        " ]); focusedTileIndex=0; renderAll();"
-        " return pageCount()===2;"
+        " ]);"
+        " await persistConfig();"
+        " if(typeof esperarConfigMaisNovo==='function') await esperarConfigMaisNovo();"
+        " cfg.currentPage=0; focusedTileIndex=0; renderAll();"
+        " return pageCount()>=2;"
         "})()",
         await_promise=True,
     )
     if segunda_pagina is not True:
-        raise AssertionError("Swipe fixture did not rebuild a second page after the menu reload")
+        raise AssertionError("Swipe fixture did not keep a second page after saving")
     browser.touch_swipe(700, 400, 100, 400)
-    browser.wait_for(
-        "location.pathname==='/index.html' && typeof cfg!=='undefined' && cfg.currentPage===1 && "
-        "document.getElementById('grid').classList.contains('page-enter-next')",
-        message="Left swipe did not advance the page without activating a tile",
-    )
+    try:
+        browser.wait_for(
+            "location.pathname==='/index.html' && typeof cfg!=='undefined' && cfg.currentPage===1 && "
+            "document.getElementById('grid').classList.contains('page-enter-next')",
+            message="Left swipe did not advance the page without activating a tile",
+        )
+    except TimeoutError:
+        estado = browser.evaluate(
+            "JSON.stringify({page:cfg.currentPage,pages:pageCount(),"
+            "ids:(cfg.tiles||[]).map(t=>t.id),"
+            "cls:document.getElementById('grid').className,"
+            "escolha:typeof escolhaNaTela==='function'&&escolhaNaTela()})"
+        )
+        raise TimeoutError(
+            "Left swipe did not advance the page without activating a tile: " + str(estado)
+        ) from None
     browser.touch_swipe(100, 400, 700, 400)
     browser.wait_for(
         "location.pathname==='/index.html' && typeof cfg!=='undefined' && cfg.currentPage===0 && "
