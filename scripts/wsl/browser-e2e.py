@@ -907,6 +907,8 @@ def run_scenarios(browser, release_fixture, installed_version, artifacts, restor
     browser.click("[data-admin-section='children']")
     browser.set_value("#newProfileName", "Alex")
     browser.set_value("#newProfileAvatar", "🚀")
+    # Desde a 1.0.9 o perfil novo pede menino ou menina (os jogos vêm por gênero).
+    browser.set_value("#newProfileGender", "menino")
     browser.click("#createProfileBtn")
     browser.wait_for(
         "cfg.activeProfileId!=='default' && cfg.name==='Alex' && "
