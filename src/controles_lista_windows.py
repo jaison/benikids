@@ -112,6 +112,12 @@ class _GUID(ctypes.Structure):
     _fields_ = [("Data1", _U32), ("Data2", _U16), ("Data3", _U16), ("Data4", _U8 * 8)]
 
 
+class _HIDD_ATTRIBUTES(ctypes.Structure):
+    _fields_ = [
+        ("Size", _U32), ("VendorID", _U16), ("ProductID", _U16), ("VersionNumber", _U16),
+    ]
+
+
 class _HIDP_CAPS(ctypes.Structure):
     _fields_ = [
         ("Usage", _U16), ("UsagePage", _U16),
